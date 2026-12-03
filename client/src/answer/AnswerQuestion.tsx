@@ -453,11 +453,13 @@ class AnswerQuestion extends React.Component<Props, State> {
                         // player wagers any non-negative amount instead of
                         // picking from the round's fixed wager list, which a
                         // short round may have exhausted down to the default 1.
-                        // Scoring pays +bet if right, nothing if wrong.
+                        // Scoring pays +bet if right and nothing if wrong —
+                        // unless the player opts into moneyball, which pays
+                        // −bet when wrong.
                         <div style={{flexGrow: 1, marginRight: 8}}>
                             <InputNumber min={0} step={0.5} placeholder="Any amount"
                                          value={typeof this.state.wager === "number" ? this.state.wager : null}
-                                         onChange={(value) => this.setState({wager: value, dirty: true})}
+                                         onChange={(value) => this.setState({wager: typeof value === "number" ? value : null, dirty: true})}
                                          onPressEnter={this.handleKeyPress}
                                          addonBefore="Bet" style={{width: 180}}/>
                         </div>

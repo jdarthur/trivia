@@ -1313,6 +1313,60 @@ func TestAnswerOrderingFreeBetWager(t *testing.T) {
 	}
 }
 
+// TestAnswerRiskyOrderingKeepsRiskyRules pins the branch order in
+// AnswerQuestion: a risky-wager ORDERING question follows the risky rules
+// (0..max_wager in 0.5 steps, ticket #295) rather than the #311 free bet — a
+// legal half-step bet is accepted and a non-multiple like 0.3 is rejected even
+// though the free bet would take it.
+func TestAnswerRiskyOrderingKeepsRiskyRules(t *testing.T) {
+	env := openSessionTestDB(t)
+	gin.SetMode(gin.TestMode)
+
+	qid := createOrderingQuestion(t, env, []models.QuestionOrderedItem{
+		{Text: "First"}, {Text: "Second"}, {Text: "Third"},
+	})
+	// mark the question risky (max wager 1) the way newRiskyFixture does,
+	// keeping the ordering payload intact
+	if err := common.Set((*common.Env)(env), common.QuestionTable, qid,
+		&models.Question{
+			Question: "O?", QuestionType: "ordering",
+			Ordered:    []models.QuestionOrderedItem{{Text: "First"}, {Text: "Second"}, {Text: "Third"}},
+			RiskyWager: true, MaxWager: 1,
+		}); err != nil {
+		t.Fatal(err)
+	}
+	session, p1, _ := newStructuredSession(t, env, qid)
+
+	post := func(wager float64) *httptest.ResponseRecorder {
+		t.Helper()
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Params = gin.Params{{Key: "id", Value: session.ID}}
+		body, err := json.Marshal(map[string]interface{}{
+			"player_id": string(p1), "answer": `["First","Second","Third"]`, "wager": wager,
+			"round_id": 0, "question_id": 0,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.Request = httptest.NewRequest(http.MethodPost, "/gameplay/session/"+session.ID+"/answer", bytes.NewReader(body))
+		c.Request.Header.Set("Content-Type", "application/json")
+		setPlayer(c, p1)
+		env.AnswerQuestion(c)
+		return recorder
+	}
+
+	// a legal risky half-step bet is accepted (the free bet would accept it too)
+	if rec := post(0.5); rec.Code != http.StatusOK {
+		t.Fatalf("risky ordering wager 0.5 status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	// 0.3 is not a 0.5 multiple — the risky rules reject it where the free
+	// bet would have accepted it
+	if rec := post(0.3); rec.Code != http.StatusBadRequest {
+		t.Fatalf("risky ordering wager 0.3 status = %d, want 400: %s", rec.Code, rec.Body.String())
+	}
+}
+
 // ---- question-type auto-scoring (ticket #99) ----
 
 func createMCQuestion(t *testing.T, env *Env, choices []models.QuestionChoice) string {

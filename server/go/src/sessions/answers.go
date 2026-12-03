@@ -108,8 +108,10 @@ func (e *Env) AnswerQuestion(c *gin.Context) {
 		// any non-negative amount instead of picking from the round's fixed
 		// wager list, which a short round may have already exhausted down to
 		// the default 1. Scoring still pays +wager / 0, so the bet is real
-		// points the mod sees on the scorer card and can override.
-		if answer.Wager < 0 {
+		// points the mod sees on the scorer card and can override. The >= form
+		// also rejects NaN and negative zero, which would otherwise slip past
+		// a plain `< 0` check.
+		if !(answer.Wager >= 0) {
 			common.Respond(c, nil, IllegalWagerError{Wager: answer.Wager, PlayerId: answer.PlayerId, AvailableWagers: []float64{}})
 			return
 		}
