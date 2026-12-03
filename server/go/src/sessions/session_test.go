@@ -914,6 +914,51 @@ func TestGetWagersDeductsUsedWagers(t *testing.T) {
 	}
 }
 
+// TestGetWagersIgnoresFractionalUsedWager verifies ticket #311: a fractional
+// wager stored on a scored answer (an ordering free bet, or a risky-wager
+// half-step bet from #295) neither breaks the scan nor consumes a pool entry —
+// only an exact integer wager is deducted from the round's wager list.
+func TestGetWagersIgnoresFractionalUsedWager(t *testing.T) {
+	env := openSessionTestDB(t)
+	session, p1, p2 := newScoredFixture(t, env)
+
+	if err := scoreQuestionTx(env, session, scoreRequest(p1, p2), 0, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	// p1's latest answer on the scored question bet 100; make it fractional
+	// the way an ordering free bet / risky-wager half-step bet would.
+	if _, err := env.Db.Exec(`UPDATE answer SET wager = 7.5
+		WHERE session_id = ? AND player_id = ?`, session.ID, string(p1)); err != nil {
+		t.Fatal(err)
+	}
+
+	var session2 models.Session
+	if err := common.GetOne((*common.Env)(env), common.SessionTable, session.ID, &session2); err != nil {
+		t.Fatal(err)
+	}
+	wagers, err := getWagers(env, session2, 0, p1)
+	if err != nil {
+		t.Fatalf("getWagers with a fractional used wager: %v", err)
+	}
+	if len(wagers) != 2 || wagers[0] != 100 || wagers[1] != 200 {
+		t.Fatalf("available wagers with fractional used wager = %v, want [100 200]", wagers)
+	}
+
+	// an integral used wager is still deducted
+	if _, err := env.Db.Exec(`UPDATE answer SET wager = 100
+		WHERE session_id = ? AND player_id = ?`, session.ID, string(p1)); err != nil {
+		t.Fatal(err)
+	}
+	wagers, err = getWagers(env, session2, 0, p1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(wagers) != 1 || wagers[0] != 200 {
+		t.Fatalf("available wagers with integral used wager = %v, want [200]", wagers)
+	}
+}
+
 // StartSession must persist current_round / current_question to the session row
 // (not just the session_question snapshot), otherwise getCurrentQuestion sees
 // nil pointers and returns an empty question. Regression test for ticket #109:
@@ -1175,6 +1220,150 @@ func TestAnswerRejectsNonOneToOneMatching(t *testing.T) {
 	// a complete one-to-one mapping is accepted
 	if rec := post(`{"a":"1","b":"2","c":"3"}`); rec.Code != http.StatusOK {
 		t.Fatalf("valid one-to-one answer status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestAnswerOrderingFreeBetWager verifies ticket #311: an ordering question is
+// a free bet — the player may wager any non-negative amount, including one the
+// round's fixed wager list doesn't contain (a short round otherwise leaves
+// only the default 1 to pick from). A negative wager is still rejected, and
+// the fixed-wager pool check keeps applying to every other question type.
+func TestAnswerOrderingFreeBetWager(t *testing.T) {
+	env := openSessionTestDB(t)
+	gin.SetMode(gin.TestMode)
+
+	qid := createOrderingQuestion(t, env, []models.QuestionOrderedItem{
+		{Text: "First"}, {Text: "Second"}, {Text: "Third"},
+	})
+	session, p1, _ := newStructuredSession(t, env, qid)
+
+	post := func(wager float64) *httptest.ResponseRecorder {
+		t.Helper()
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Params = gin.Params{{Key: "id", Value: session.ID}}
+		body, err := json.Marshal(map[string]interface{}{
+			"player_id": string(p1), "answer": `["First","Second","Third"]`, "wager": wager,
+			"round_id": 0, "question_id": 0,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.Request = httptest.NewRequest(http.MethodPost, "/gameplay/session/"+session.ID+"/answer", bytes.NewReader(body))
+		c.Request.Header.Set("Content-Type", "application/json")
+		setPlayer(c, p1)
+		env.AnswerQuestion(c)
+		return recorder
+	}
+
+	// a free bet the round's wager list (100) doesn't contain is accepted
+	if rec := post(42); rec.Code != http.StatusOK {
+		t.Fatalf("free-bet wager 42 status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	// zero is a legal free bet too
+	if rec := post(0); rec.Code != http.StatusOK {
+		t.Fatalf("free-bet wager 0 status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	// negative wagers are still rejected
+	if rec := post(-5); rec.Code != http.StatusBadRequest {
+		t.Fatalf("wager -5 status = %d, want 400: %s", rec.Code, rec.Body.String())
+	}
+
+	// the accepted answers carry the wagers they were posted with
+	rows, err := env.Db.Query(`SELECT wager FROM answer
+		WHERE session_id = ? AND player_id = ? ORDER BY rowid`, session.ID, string(p1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var wagers []float64
+	for rows.Next() {
+		var w float64
+		if err := rows.Scan(&w); err != nil {
+			t.Fatal(err)
+		}
+		wagers = append(wagers, w)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if len(wagers) != 2 || wagers[0] != 42 || wagers[1] != 0 {
+		t.Fatalf("stored wagers = %v, want [42 0]", wagers)
+	}
+
+	// every other question type still draws from the round's fixed wager list
+	freeform := createQuestion(t, env, "f?", "a", "Cat F")
+	ffSession, ffPlayer, _ := newStructuredSession(t, env, freeform)
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Params = gin.Params{{Key: "id", Value: ffSession.ID}}
+	body, err := json.Marshal(map[string]interface{}{
+		"player_id": string(ffPlayer), "answer": "a", "wager": 42,
+		"round_id": 0, "question_id": 0,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Request = httptest.NewRequest(http.MethodPost, "/gameplay/session/"+ffSession.ID+"/answer", bytes.NewReader(body))
+	c.Request.Header.Set("Content-Type", "application/json")
+	setPlayer(c, ffPlayer)
+	env.AnswerQuestion(c)
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("freeform wager 42 status = %d, want 400: %s", recorder.Code, recorder.Body.String())
+	}
+}
+
+// TestAnswerRiskyOrderingKeepsRiskyRules pins the branch order in
+// AnswerQuestion: a risky-wager ORDERING question follows the risky rules
+// (0..max_wager in 0.5 steps, ticket #295) rather than the #311 free bet — a
+// legal half-step bet is accepted and a non-multiple like 0.3 is rejected even
+// though the free bet would take it.
+func TestAnswerRiskyOrderingKeepsRiskyRules(t *testing.T) {
+	env := openSessionTestDB(t)
+	gin.SetMode(gin.TestMode)
+
+	qid := createOrderingQuestion(t, env, []models.QuestionOrderedItem{
+		{Text: "First"}, {Text: "Second"}, {Text: "Third"},
+	})
+	// mark the question risky (max wager 1) the way newRiskyFixture does,
+	// keeping the ordering payload intact
+	if err := common.Set((*common.Env)(env), common.QuestionTable, qid,
+		&models.Question{
+			Question: "O?", QuestionType: "ordering",
+			Ordered:    []models.QuestionOrderedItem{{Text: "First"}, {Text: "Second"}, {Text: "Third"}},
+			RiskyWager: true, MaxWager: 1,
+		}); err != nil {
+		t.Fatal(err)
+	}
+	session, p1, _ := newStructuredSession(t, env, qid)
+
+	post := func(wager float64) *httptest.ResponseRecorder {
+		t.Helper()
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Params = gin.Params{{Key: "id", Value: session.ID}}
+		body, err := json.Marshal(map[string]interface{}{
+			"player_id": string(p1), "answer": `["First","Second","Third"]`, "wager": wager,
+			"round_id": 0, "question_id": 0,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.Request = httptest.NewRequest(http.MethodPost, "/gameplay/session/"+session.ID+"/answer", bytes.NewReader(body))
+		c.Request.Header.Set("Content-Type", "application/json")
+		setPlayer(c, p1)
+		env.AnswerQuestion(c)
+		return recorder
+	}
+
+	// a legal risky half-step bet is accepted (the free bet would accept it too)
+	if rec := post(0.5); rec.Code != http.StatusOK {
+		t.Fatalf("risky ordering wager 0.5 status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	// 0.3 is not a 0.5 multiple — the risky rules reject it where the free
+	// bet would have accepted it
+	if rec := post(0.3); rec.Code != http.StatusBadRequest {
+		t.Fatalf("risky ordering wager 0.3 status = %d, want 400: %s", rec.Code, rec.Body.String())
 	}
 }
 
