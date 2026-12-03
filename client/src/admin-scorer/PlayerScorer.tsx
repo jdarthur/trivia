@@ -157,8 +157,10 @@ class PlayerScorer extends React.Component<Props, State> {
             || this.props.question_type === "ordering"
     }
 
-    // Players still in the game (active = true on the wire; inactive members are
-    // greyed out and excluded from scoring — ticket #5).
+    // Players still in the game (active = true on the wire). Inactive members
+    // are excluded from scoring (ticket #5) and, since ticket #309, are not
+    // rendered in the scorer bar at all — the scoreboard keeps them greyed
+    // out, so they need no space here.
     active_answers = () => {
         return (this.state.answers || []).filter((player: any) => player.active === true)
     }
@@ -324,28 +326,25 @@ class PlayerScorer extends React.Component<Props, State> {
     }
 
     render() {
-        const answers = this.state.answers?.map((player: any) => {
-            const active = player.active === true
+        // Ticket #309: exited (inactive) players keep their greyed-out spot on
+        // the scoreboard but take no space in the scorer bar, so only active
+        // players are rendered (and only they are ever scored).
+        const answers = this.active_answers().map((player: any) => {
             const status = this.state.scores[player.player_id] || {}
             const override_value = status.score_override !== undefined ? status.score_override : 0
-            const card = <PlayerAnswer key={player.player_id} player_id={player.player_id}
-                                       answers={player.answers} clear={this.clear} set_correct={this.set_correct}
-                                       player_name={player.team_name} correct={status.correct}
-                                       session_id={this.props.session_id}
-                                       set_override={this.set_override} override_value={override_value as number}
-                                       override_max={this.override_max()}
-                                       auto_scored={this.auto_scored()}
-                                       question_type={this.props.question_type}
-                                       correct_answer={this.props.correct_answer}
-                                       moneyball={this.get_moneyball(player.player_id)}
-                                       scored={this.props.scored}
-                                       risky_wager={this.props.risky_wager}
-                                       current_player={this.props.player_id}/>
-            if (!active) {
-                return <div key={player.player_id} className="player-scorer-inactive"
-                            style={{opacity: 0.5, filter: 'grayscale(1)'}}>{card}</div>
-            }
-            return card
+            return <PlayerAnswer key={player.player_id} player_id={player.player_id}
+                                 answers={player.answers} clear={this.clear} set_correct={this.set_correct}
+                                 player_name={player.team_name} correct={status.correct}
+                                 session_id={this.props.session_id}
+                                 set_override={this.set_override} override_value={override_value as number}
+                                 override_max={this.override_max()}
+                                 auto_scored={this.auto_scored()}
+                                 question_type={this.props.question_type}
+                                 correct_answer={this.props.correct_answer}
+                                 moneyball={this.get_moneyball(player.player_id)}
+                                 scored={this.props.scored}
+                                 risky_wager={this.props.risky_wager}
+                                 current_player={this.props.player_id}/>
         })
 
         // The Score button is not here: it lives in the moderator's

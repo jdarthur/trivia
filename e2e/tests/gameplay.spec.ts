@@ -2166,6 +2166,19 @@ test.describe('gameplay: add & remove a player after the game has started', () =
     // The booted player's own answer card flips to "You left the game".
     await expect(g.playerPage.getByText('You left the game', { exact: true })).toBeVisible({ timeout: 30000 });
 
+    // Ticket #309: the exited player keeps their greyed-out roster card (and
+    // scoreboard row), but takes no space in the mod's scorer bar or the
+    // players' status strip.
+    await expect(
+      g.modPage.locator('.scoreboard .scoreboard-row.inactive').filter({ hasText: g.teamName }),
+    ).toBeVisible({ timeout: 30000 });
+    await expect(
+      g.modPage.locator('.player-scorer .ant-card').filter({ hasText: g.teamName }),
+    ).toHaveCount(0, { timeout: 30000 });
+    await expect(
+      g.playerPage.locator('.player-status-bar').getByText(g.teamName),
+    ).toHaveCount(0, { timeout: 30000 });
+
     await g.playerContext.close();
     await g.modContext.close();
     await cleanup(request, g.seeded, {

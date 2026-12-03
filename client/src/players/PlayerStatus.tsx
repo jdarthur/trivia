@@ -129,7 +129,12 @@ class PlayerStatus extends React.Component<Props, State> {
 
     render() {
 
-        const answers = this.state.answers?.map((player: any) => {
+        // Ticket #309: exited (inactive) players keep their greyed-out spot on
+        // the scoreboard but take no space in the status strip or its drill-in
+        // modal, so only active players are rendered.
+        const in_game = (this.state.answers || []).filter((player: any) => player.active === true)
+
+        const answers = in_game.map((player: any) => {
 
             if (this.props.scored)
                 return <CorrectOrNot key={player.team_name} player_name={player.team_name}
@@ -145,7 +150,7 @@ class PlayerStatus extends React.Component<Props, State> {
                                        current_player={this.props.player_id} player_id={player.player_id}/>
         })
 
-        const modal_answers = this.state.answers?.map((player: any) => {
+        const modal_answers = in_game.map((player: any) => {
             return <CorrectOrNot key={player.team_name} player_name={player.team_name}
                                  answers={player.answers} wager={player.wager} correct={player.correct}
                                  points_awarded={player.points_awarded} icon_name={player.icon}
