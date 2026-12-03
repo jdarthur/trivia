@@ -103,6 +103,16 @@ func (e *Env) AnswerQuestion(c *gin.Context) {
 			common.Respond(c, nil, IllegalWagerError{Wager: answer.Wager, PlayerId: answer.PlayerId, AvailableWagers: riskyWagerRange(question.MaxWager)})
 			return
 		}
+	} else if question.QuestionType == "ordering" {
+		// Ticket #311: an ordering question is a free bet — the player wagers
+		// any non-negative amount instead of picking from the round's fixed
+		// wager list, which a short round may have already exhausted down to
+		// the default 1. Scoring still pays +wager / 0, so the bet is real
+		// points the mod sees on the scorer card and can override.
+		if answer.Wager < 0 {
+			common.Respond(c, nil, IllegalWagerError{Wager: answer.Wager, PlayerId: answer.PlayerId, AvailableWagers: []float64{}})
+			return
+		}
 	} else {
 		availableWagers, err := getWagers(e, session, *answer.RoundIndex, answer.PlayerId)
 		if err != nil {
@@ -313,11 +323,19 @@ func getWagers(e *Env, session models.Session, roundIndex int, playerId models.P
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var wager int
+		// The wager column is REAL (fractional wagers exist since #295), so it
+		// must scan into a float — scanning an int errors on any 7.5-style
+		// wager and silently blanks the wager picker for the whole round.
+		var wager float64
 		if err := rows.Scan(&wager); err != nil {
 			return nil, err
 		}
-		allWagers = remove(allWagers, wager)
+		// A used wager consumes a pool entry only when it is an exact integer:
+		// a fractional bet (risky-wager half-steps, #295; ordering free bets,
+		// #311) matches no pool entry and removes nothing.
+		if wager == math.Trunc(wager) {
+			allWagers = remove(allWagers, int(wager))
+		}
 	}
 	return allWagers, rows.Err()
 }

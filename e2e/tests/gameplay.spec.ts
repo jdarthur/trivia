@@ -1807,8 +1807,9 @@ test.describe('gameplay navigation, hot-edit, spectator & edge cases', () => {
     await expect(rows.nth(0).getByRole('button', { name: `Move ${movedUp} up` })).toBeDisabled();
     await expect(rows.nth(0).getByRole('button', { name: `Move ${movedUp} down` })).toBeEnabled();
 
-    // Pick a wager and submit.
-    await card.locator('.ant-radio-button-wrapper').filter({ hasText: '100' }).click();
+    // Pick a wager and submit. Ordering questions are a free bet (ticket
+    // #311): the wager is a number input, not the round's radio list.
+    await card.locator('input[placeholder="Any amount"]').fill('100');
     const answerButton = card.getByRole('button', { name: 'Answer', exact: true });
     await expect(answerButton).toBeEnabled();
     await answerButton.click();
@@ -1856,13 +1857,13 @@ test.describe('gameplay navigation, hot-edit, spectator & edge cases', () => {
       await expect(p.page.locator('.active-game')).toBeVisible({ timeout: 30000 });
     }
 
-    // Each player reorders the (shuffled) grid to their chosen answer, picks a
-    // wager and submits: canonical, reversed (accepted per ticket #212) and a
-    // wrong order.
+    // Each player reorders the (shuffled) grid to their chosen answer, free-bets
+    // a wager (ticket #311: ordering wagers are a number input) and submits:
+    // canonical, reversed (accepted per ticket #212) and a wrong order.
     const submit = async (player: { page: Page; playerId: string }, order: string[]) => {
       const card = player.page.locator('.answer-card');
       await reorderGridTo(card, order);
-      await card.locator('.ant-radio-button-wrapper').filter({ hasText: '100' }).click();
+      await card.locator('input[placeholder="Any amount"]').fill('100');
       const answerButton = card.getByRole('button', { name: 'Answer', exact: true });
       await expect(answerButton).toBeEnabled();
       await answerButton.click();
@@ -1940,10 +1941,11 @@ test.describe('gameplay navigation, hot-edit, spectator & edge cases', () => {
     const preScore = (await modItems.allTextContents()).map((t) => t.trim());
     expect(new Set(preScore)).toEqual(new Set(['First', 'Second', 'Third']));
 
-    // The player submits the canonical order.
+    // The player submits the canonical order (ticket #311: the ordering
+    // wager is a free-bet number input, not the round's radio list).
     const card = playerPage.locator('.answer-card');
     await reorderGridTo(card, ['First', 'Second', 'Third']);
-    await card.locator('.ant-radio-button-wrapper').filter({ hasText: '100' }).click();
+    await card.locator('input[placeholder="Any amount"]').fill('100');
     const answerButton = card.getByRole('button', { name: 'Answer', exact: true });
     await expect(answerButton).toBeEnabled();
     await answerButton.click();

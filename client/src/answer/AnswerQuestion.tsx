@@ -448,6 +448,19 @@ class AnswerQuestion extends React.Component<Props, State> {
                                 Bet: {this.state.wager} — {this.state.wager >= 0 && this.props.max_wager !== 0 ? "+" : ""}{this.state.wager} if right, −{this.state.wager} if wrong
                             </div>
                         </div>
+                    ) : type === ORDERING ? (
+                        // Ticket #311: an ordering question is a free bet — the
+                        // player wagers any non-negative amount instead of
+                        // picking from the round's fixed wager list, which a
+                        // short round may have exhausted down to the default 1.
+                        // Scoring pays +bet if right, nothing if wrong.
+                        <div style={{flexGrow: 1, marginRight: 8}}>
+                            <InputNumber min={0} step={0.5} placeholder="Any amount"
+                                         value={typeof this.state.wager === "number" ? this.state.wager : null}
+                                         onChange={(value) => this.setState({wager: value, dirty: true})}
+                                         onPressEnter={this.handleKeyPress}
+                                         addonBefore="Bet" style={{width: 180}}/>
+                        </div>
                     ) : (
                         <WagerManager session_id={this.props.session_id} player_id={this.props.player_id}
                             round_id={this.props.round} wager={this.state.wager} select={this.set_wager}
