@@ -2170,6 +2170,9 @@ test.describe('gameplay: add & remove a player after the game has started', () =
     // scoreboard row), but takes no space in the mod's scorer bar or the
     // players' status strip.
     await expect(
+      g.modPage.locator('.scoreboard .scoreboard-row.inactive').filter({ hasText: g.teamName }),
+    ).toBeVisible({ timeout: 30000 });
+    await expect(
       g.modPage.locator('.player-scorer .ant-card').filter({ hasText: g.teamName }),
     ).toHaveCount(0, { timeout: 30000 });
     await expect(
